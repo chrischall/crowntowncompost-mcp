@@ -108,14 +108,14 @@ export function registerServiceTools(server: McpServer, client: CrownTownClient)
     {
       title: 'List upcoming (skippable) services',
       description:
-        'List upcoming scheduled collection days from the service calendar, each with the identifiers needed to skip it (rid, clid), the service date, and whether it is currently scheduled or already skipped. view "brief" answers one line per day instead: "Compost pickup — <ISO date> — scheduled|skipped". Read-only — use crowntown_skip_service to actually skip/unskip.',
+        'List upcoming scheduled collection days from the service calendar, each with the identifiers needed to skip it (rid, clid), the service date, and whether it is currently scheduled or already skipped. view "brief" answers one line per day instead ("Compost pickup — <ISO date> — scheduled|skipped", inside the untrusted-data envelope). Read-only — use crowntown_skip_service to actually skip/unskip.',
       annotations: toolAnnotations({ title: 'List upcoming services', readOnly: true, idempotent: true, openWorld: true }),
       _meta: homeMeta('whats-on', { canonical: true, aliases: COMPOST_ALIASES }),
       inputSchema: z.object({
         view: z
           .enum(['full', 'brief'])
           .optional()
-          .describe('"full" (default) returns each day with its skip ids; "brief" returns one line per day: Compost pickup — <ISO date or "no date"> — <scheduled|skipped>.'),
+          .describe('"full" (default) returns each day with its skip ids; "brief" returns one line per day: Compost pickup — <ISO date or "no date"> — <scheduled|skipped>, inside the untrusted-data envelope.'),
       }),
     },
     async ({ view }) => {
