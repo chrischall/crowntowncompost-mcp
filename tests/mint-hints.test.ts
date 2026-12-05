@@ -92,6 +92,17 @@ describe('_meta.mint hints', () => {
     // One account, nothing listable to choose between: no subject anywhere.
     for (const t of tools) expect((t._meta?.mint as { subject?: string } | undefined)?.subject, t.name).toBeUndefined();
   });
+
+  it('both canonical reads document that the brief lines come inside the untrusted-data envelope', async () => {
+    // A caller reading the description must not expect bare text lines.
+    const tools = await served();
+    for (const name of ['crowntown_list_invoices', 'crowntown_list_upcoming_services']) {
+      const tool = tools.find((t) => t.name === name)!;
+      expect(tool.description, name).toContain('untrusted-data envelope');
+      const view = tool.inputSchema.properties?.view as { description?: string } | undefined;
+      expect(view?.description, name).toContain('untrusted-data envelope');
+    }
+  });
 });
 
 describe('crowntown_list_upcoming_services view "brief"', () => {
