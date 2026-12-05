@@ -1,19 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { existsSync, readFileSync } from 'node:fs';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { checkPackaging, checkReleaseFiles } from '@chrischall/mcp-utils/test';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const root = join(import.meta.dirname, '..');
 
-describe('plugin packaging', () => {
-  const plugin = JSON.parse(readFileSync(join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')) as Record<string, unknown>;
-
-  it('declares its MCP config under `mcpServers`, the key Claude Code reads', () => {
-    expect(plugin).not.toHaveProperty('mcp');
-    expect(typeof plugin.mcpServers).toBe('string');
+describe('packaging', () => {
+  it('package.json, plugin.json, .mcp.json, server.json and manifest.json meet the publish invariants', () => {
+    expect(checkPackaging({ root })).toEqual([]);
   });
 
-  it('points `mcpServers` at a file that exists', () => {
-    expect(existsSync(join(ROOT, plugin.mcpServers as string))).toBe(true);
+  it('every version-bearing file is registered with release-please and agrees with package.json', () => {
+    expect(checkReleaseFiles({ root })).toEqual([]);
   });
 });

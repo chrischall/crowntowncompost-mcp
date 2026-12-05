@@ -4,12 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CookieJar } from '@chrischall/mcp-utils';
 
-import {
-  sessionCachePath,
-  createSessionCache,
-  jarFromHeader,
-  reportCacheWriteFailure,
-} from '../src/session-cache.js';
+import { createSessionCache, reportCacheWriteFailure } from '../src/session-cache.js';
 
 let dir: string;
 beforeEach(() => {
@@ -32,7 +27,7 @@ const record = (cookieHeader = 'ASPSESSIONID=abc; member=42') => ({
 
 const cacheFile = (d: string): string => join(d, '.crowntowncompost-mcp', 'session.json');
 
-describe('jarFromHeader', () => {
+describe('CookieJar.fromHeader (how a cached session is restored)', () => {
   it('round-trips a live jar through its rendered header', () => {
     // The whole design rests on this: the live session holds a CookieJar, which
     // cannot be JSON round-tripped, so the stored form is header() and the jar
@@ -40,39 +35,35 @@ describe('jarFromHeader', () => {
     // are optional — so bare name=value pairs reproduce the jar.
     const jar = new CookieJar();
     jar.absorb(['ASPSESSIONID=abc123; path=/; HttpOnly', 'member=42; Path=/; Secure']);
-    const restored = jarFromHeader(jar.header());
+    const restored = CookieJar.fromHeader(jar.header());
     expect(restored.header()).toBe(jar.header());
     expect(restored.get('member')).toBe('42');
     expect(restored.size).toBe(jar.size);
   });
 
   it('survives whitespace and a trailing separator', () => {
-    const jar = jarFromHeader('  a=1 ;  b=2 ; ');
+    const jar = CookieJar.fromHeader('  a=1 ;  b=2 ; ');
     expect(jar.get('a')).toBe('1');
     expect(jar.get('b')).toBe('2');
     expect(jar.size).toBe(2);
   });
 
   it('yields an empty jar for an empty header rather than a bogus cookie', () => {
-    expect(jarFromHeader('').size).toBe(0);
+    expect(CookieJar.fromHeader('').size).toBe(0);
   });
 });
 
-describe('sessionCachePath', () => {
-  it('prefers MCP_DATA_DIR, the variable mcp-host injects', () => {
-    expect(sessionCachePath({ MCP_DATA_DIR: '/data' })).toBe('/data/.crowntowncompost-mcp/session.json');
+describe('cache file location', () => {
+  it('lives under MCP_DATA_DIR, the variable mcp-host injects', () => {
+    createSessionCache({ env: on() })!.save(record());
+    expect(existsSync(cacheFile(dir))).toBe(true);
   });
 
   it('honours an explicit CROWNTOWN_SESSION_FILE', () => {
-    expect(sessionCachePath({ CROWNTOWN_SESSION_FILE: '/tmp/x.json', MCP_DATA_DIR: '/data' })).toBe(
-      '/tmp/x.json',
-    );
-  });
-
-  it('ignores a sentinel override rather than making a relative ./null', () => {
-    expect(sessionCachePath({ CROWNTOWN_SESSION_FILE: 'null', HOME: '/home/u' })).toBe(
-      '/home/u/.crowntowncompost-mcp/session.json',
-    );
+    const file = join(dir, 'elsewhere.json');
+    createSessionCache({ env: on({ CROWNTOWN_SESSION_FILE: file }) })!.save(record());
+    expect(existsSync(file)).toBe(true);
+    expect(existsSync(cacheFile(dir))).toBe(false);
   });
 });
 

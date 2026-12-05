@@ -3,16 +3,12 @@ import {
   McpToolError,
   CookieJar,
   EdgeBlockedError,
-  detectEdgeBlock,
+  assertNotEdgeBlocked,
 } from '@chrischall/mcp-utils';
 import { CookieSessionManager } from '@chrischall/mcp-utils/session';
 import { parse } from 'node-html-parser';
 import { PORTAL_ORIGIN, type PortalResponse, type PortalTransport } from './transport.js';
-import {
-  createSessionCache,
-  jarFromHeader,
-  reportCacheWriteFailure,
-} from './session-cache.js';
+import { createSessionCache, reportCacheWriteFailure } from './session-cache.js';
 import type {
   PersistedCookieSession,
   SyncStatePersistence,
@@ -100,16 +96,6 @@ export class StaleSessionCookieError extends Error {
   }
 }
 
-/**
- * Throw {@link EdgeBlockedError} when a portal response is a CDN/WAF refusal
- * page rather than Django's answer: the request never reached the portal, so
- * the credentials or session were never judged (chrischall/mcp-host#1015).
- */
-export function throwIfEdgeBlocked(res: PortalResponse, method: string, path: string): void {
-  const edge = detectEdgeBlock({ body: res.body, status: res.status });
-  if (edge !== null) throw new EdgeBlockedError(res.status, edge.vendor, { service: SERVICE, method, path });
-}
-
 // The Django portal signals an expired session by redirecting an authed request
 // back to /accounts/login/ (or rendering that login page with a 200). Detect it
 // from the final URL, the login-page body markers, or a manual 3xx Location.
@@ -175,7 +161,7 @@ export class AuthManager {
               const rec = cache.load();
               if (rec === null) return null;
               return {
-                session: { jar: jarFromHeader(rec.session.cookieHeader) },
+                session: { jar: CookieJar.fromHeader(rec.session.cookieHeader) },
                 sessionAt: rec.sessionAt,
               };
             },
@@ -252,15 +238,11 @@ export class AuthManager {
       throw this.configError;
     }
 
-    // Path 1: the consumer handed us a live session. Seed the jar and spend no
-    // request at all. `absorb` parses Set-Cookie entries, and a Cookie header's
-    // `a=1; b=2` pairs are exactly its leading name=value form, so splitting on
-    // `;` yields one valid entry each.
+    // Path 1: the consumer handed us a live session. Seed the jar from its
+    // `Cookie` header and spend no request at all.
     if (this.suppliedCookie && !this.suppliedCookieSpent) {
       this.suppliedCookieSpent = true;
-      const jar = new CookieJar();
-      jar.absorb(this.suppliedCookie.split(';').map((c) => c.trim()).filter(Boolean));
-      return { jar };
+      return { jar: CookieJar.fromHeader(this.suppliedCookie) };
     }
 
     // The supplied cookie has been spent and we are back here, which means the
@@ -281,7 +263,7 @@ export class AuthManager {
     const page = await this.transport.request({ method: 'GET', path: LOGIN_PATH, redirect: 'follow' });
     // A refusal page here means the credentials would be POSTed into a block:
     // stop before spending a login attempt on it.
-    throwIfEdgeBlocked(page, 'GET', LOGIN_PATH);
+    assertNotEdgeBlocked(page, { service: SERVICE, method: 'GET', path: LOGIN_PATH });
     jar.absorb(page.setCookie);
     const formToken = extractCsrfInput(page.body);
     const cookieToken = jar.get('csrftoken');
@@ -310,7 +292,7 @@ export class AuthManager {
       body,
       redirect: 'manual',
     });
-    throwIfEdgeBlocked(res, 'POST', LOGIN_PATH);
+    assertNotEdgeBlocked(res, { service: SERVICE, method: 'POST', path: LOGIN_PATH });
     jar.absorb(res.setCookie);
 
     // Success = a 302 whose Location is NOT the login page (Django redirects to

@@ -1,62 +1,21 @@
-import { describe, it, expect, afterAll, beforeAll } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { createTestHarness } from './helpers.js';
+import { join } from 'node:path';
+import { annotationProblems, checkManifestRoster, listRegisteredTools, type ListedTool } from '@chrischall/mcp-utils/test';
 import { client } from '../src/client.js';
-import { registerHealthcheckTools } from '../src/tools/healthcheck.js';
-import { registerAccountTools } from '../src/tools/account.js';
-import { registerServiceTools } from '../src/tools/service.js';
-import { registerBillingTools } from '../src/tools/billing.js';
-import { registerSupportTools } from '../src/tools/support.js';
+import { toolRegistrars } from '../src/tools/index.js';
 
-/**
- * Fleet annotation invariants, read off the REGISTERED tools rather than a
- * hand-kept list. `destructiveHint` defaults to TRUE whenever readOnlyHint is
- * false, so a write that forgets to declare it is published as destructive and
- * nothing fails — a considered `false` and a forgotten one look identical.
- * The invariant worth pinning is that each write CHOOSES.
- */
-let harness: Awaited<ReturnType<typeof createTestHarness>>;
-type Tool = Awaited<ReturnType<typeof harness.client.listTools>>['tools'][number];
-let tools: Tool[];
+const root = join(import.meta.dirname, '..');
+const readJson = (p: string) => JSON.parse(readFileSync(join(root, p), 'utf8'));
 
+let tools: ListedTool[];
 beforeAll(async () => {
-  harness = await createTestHarness((s) => {
-    registerHealthcheckTools(s, client);
-    registerAccountTools(s, client);
-    registerServiceTools(s, client);
-    registerBillingTools(s, client);
-    registerSupportTools(s, client);
-  });
-  tools = (await harness.client.listTools()).tools;
+  tools = await listRegisteredTools(toolRegistrars(client));
 });
-afterAll(async () => { if (harness) await harness.close(); });
-
-const readJson = (p: string) => JSON.parse(readFileSync(new URL(`../${p}`, import.meta.url), 'utf8'));
 
 describe('tool annotations', () => {
-  it('covers the full surface (guards against a registrar being dropped here)', () => {
-    expect(tools).toHaveLength(11);
-  });
-
-  it('sets an explicit boolean readOnlyHint and openWorldHint on every tool', () => {
-    const missing = tools
-      .filter((t) => typeof t.annotations?.readOnlyHint !== 'boolean' || typeof t.annotations?.openWorldHint !== 'boolean')
-      .map((t) => t.name);
-    expect(missing).toEqual([]);
-  });
-
-  it('sets an explicit boolean destructiveHint on every write', () => {
-    const undeclared = tools
-      .filter((t) => t.annotations?.readOnlyHint === false && typeof t.annotations?.destructiveHint !== 'boolean')
-      .map((t) => t.name);
-    expect(undeclared).toEqual([]);
-  });
-
-  it('never lets a read claim to be destructive', () => {
-    const contradictory = tools
-      .filter((t) => t.annotations?.readOnlyHint === true && t.annotations?.destructiveHint === true)
-      .map((t) => t.name);
-    expect(contradictory).toEqual([]);
+  it('meets the fleet annotation rules (explicit hints; every write chooses destructiveHint)', () => {
+    expect(annotationProblems(tools)).toEqual([]);
   });
 
   it('marks the tools that reach Crown Town staff destructive, and the self-reversible ones not', () => {
@@ -64,7 +23,7 @@ describe('tool annotations', () => {
     // neither can be called back. skip_service is undone by action "unskip";
     // update_account by re-saving the prior values the preview shows.
     const destructive = Object.fromEntries(
-      tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => [t.name, t.annotations?.destructiveHint]),
+      tools.filter((t) => t.annotations?.readOnlyHint !== true).map((t) => [t.name, t.annotations?.destructiveHint]),
     );
     expect(destructive).toEqual({
       crowntown_contact_support: true,
@@ -77,9 +36,7 @@ describe('tool annotations', () => {
 
 describe('manifest.json stays in sync with the served surface', () => {
   it('lists exactly the served tools', () => {
-    const manifest = readJson('manifest.json');
-    const listed = (manifest.tools as { name: string }[]).map((t) => t.name).sort();
-    expect(listed).toEqual(tools.map((t) => t.name).sort());
+    expect(checkManifestRoster({ root, registered: tools })).toEqual([]);
   });
 
   it('passes every env var server.json documents through mcp_config.env', () => {
