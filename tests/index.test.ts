@@ -1,11 +1,7 @@
 import { describe, it, expect, afterAll } from 'vitest';
 import { createTestHarness } from './helpers.js';
 import { client } from '../src/client.js';
-import { registerHealthcheckTools } from '../src/tools/healthcheck.js';
-import { registerAccountTools } from '../src/tools/account.js';
-import { registerServiceTools } from '../src/tools/service.js';
-import { registerBillingTools } from '../src/tools/billing.js';
-import { registerSupportTools } from '../src/tools/support.js';
+import { toolRegistrars } from '../src/tools/index.js';
 
 let harness: Awaited<ReturnType<typeof createTestHarness>>;
 afterAll(async () => { if (harness) await harness.close(); });
@@ -13,11 +9,7 @@ afterAll(async () => { if (harness) await harness.close(); });
 describe('full tool surface', () => {
   it('registers the complete tool roster', async () => {
     harness = await createTestHarness((s) => {
-      registerHealthcheckTools(s, client);
-      registerAccountTools(s, client);
-      registerServiceTools(s, client);
-      registerBillingTools(s, client);
-      registerSupportTools(s, client);
+      for (const register of toolRegistrars(client)) register(s);
     });
     const names = (await harness.listTools()).map((t) => t.name).sort();
     expect(names).toEqual([

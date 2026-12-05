@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { callConfirmed, confirmPreview, ELICIT_ACCEPT, ELICIT_DECLINE } from '@chrischall/mcp-utils/test';
 import { createTestHarness, parseToolResult } from './helpers.js';
 import { CrownTownClient } from '../src/client.js';
 import { AuthManager } from '../src/auth.js';
@@ -55,16 +56,11 @@ const call = async (h: NonNullable<typeof harness>, name: string, args: Record<s
 
 /**
  * A harness with no elicitation handler is a client that cannot be prompted, so
- * a write runs the two-step token flow: phase 1 returns a preview + confirmToken,
- * phase 2 repeats the call with it. Returns phase 2's raw result.
+ * a write runs the two-step token flow (`callConfirmed`: phase 1's preview +
+ * confirmToken, then the repeat call). Returns phase 2's parsed result.
  */
-async function confirmedRaw(h: NonNullable<typeof harness>, name: string, args: Record<string, unknown> = {}) {
-  const phase1 = await call(h, name, args);
-  expect(phase1.status).toBe('confirmation-required');
-  return h.callTool(name, { ...args, confirmToken: phase1.confirmToken });
-}
 const confirmed = async (h: NonNullable<typeof harness>, name: string, args: Record<string, unknown> = {}) =>
-  parseToolResult(await confirmedRaw(h, name, args)) as Record<string, any>;
+  parseToolResult(await callConfirmed(h, name, args)) as Record<string, any>;
 
 describe('crowntown_list_service_history', () => {
   const stops = {
@@ -363,7 +359,7 @@ describe('crowntown_update_account', () => {
       () => res({ body: edited ? UPDATE_FORM_HTML.replace('value="Test"', 'value="Other"') : UPDATE_FORM_HTML }),
       (s, c) => registerAccountTools(s, c),
     );
-    const phase1 = await call(h, 'crowntown_update_account', { phone: '555-000-1111' });
+    const phase1 = await confirmPreview(h, 'crowntown_update_account', { phone: '555-000-1111' });
     edited = true;
     const raw = await h.callTool('crowntown_update_account', { phone: '555-000-1111', confirmToken: phase1.confirmToken });
     expect(raw.isError).toBe(true);
@@ -530,7 +526,7 @@ describe('support write tools', () => {
       () => res({ status: 200, url: `${PORTAL}/accounts/report-missed-pickup/`, body: MISSED_PICKUP_INVALID_HTML }),
       (s, c) => registerSupportTools(s, c),
     );
-    const out = (await confirmedRaw(h, 'crowntown_report_missed_pickup', { date: '2026-07-24' })) as { isError?: boolean; content: Array<{ text: string }> };
+    const out = (await callConfirmed(h, 'crowntown_report_missed_pickup', { date: '2026-07-24' })) as { isError?: boolean; content: Array<{ text: string }> };
     expect(out.isError).toBe(true);
     expect(out.content[0].text).toMatch(/not submitted|did not accept/i);
     expect(out.content[0].text).toContain('Enter a valid date.');
@@ -541,7 +537,7 @@ describe('support write tools', () => {
       () => res({ status: 200, url: `${PORTAL}/accounts/report-missed-pickup/`, body: MISSED_PICKUP_FORM_HTML }),
       (s, c) => registerSupportTools(s, c),
     );
-    const out = (await confirmedRaw(h, 'crowntown_report_missed_pickup', { date: '2026-07-24' })) as { isError?: boolean };
+    const out = (await callConfirmed(h, 'crowntown_report_missed_pickup', { date: '2026-07-24' })) as { isError?: boolean };
     expect(out.isError).toBe(true);
   });
 
@@ -603,7 +599,7 @@ describe('support write tools', () => {
       (req) => (req.method === 'POST' ? res({ status: 200, url: `${PORTAL}/accounts/support/`, body: invalid }) : res({ body: SUPPORT_FORM_HTML })),
       (s, c) => registerSupportTools(s, c),
     );
-    const out = (await confirmedRaw(h, 'crowntown_contact_support', { message: 'x' })) as { isError?: boolean; content: Array<{ text: string }> };
+    const out = (await callConfirmed(h, 'crowntown_contact_support', { message: 'x' })) as { isError?: boolean; content: Array<{ text: string }> };
     expect(out.isError).toBe(true);
     expect(out.content[0].text).toContain('This field is required.');
   });
@@ -617,7 +613,7 @@ describe('write confirmation', () => {
   it('refuses a replayed token with TOKEN_REUSED and does not write again', async () => {
     const { harness: h, transport } = await setup(OK, register);
     const args = { date: '2026-07-24', comment: 'bin was out' };
-    const phase1 = await call(h, 'crowntown_report_missed_pickup', args);
+    const phase1 = await confirmPreview(h, 'crowntown_report_missed_pickup', args);
     await h.callTool('crowntown_report_missed_pickup', { ...args, confirmToken: phase1.confirmToken });
     expect(transport.writes).toHaveLength(1);
     const replay = await h.callTool('crowntown_report_missed_pickup', { ...args, confirmToken: phase1.confirmToken });
@@ -628,7 +624,7 @@ describe('write confirmation', () => {
 
   it('refuses a token whose arguments changed with DRAFT_CHANGED and does not write', async () => {
     const { harness: h, transport } = await setup(OK, register);
-    const phase1 = await call(h, 'crowntown_report_missed_pickup', { date: '2026-07-24', comment: 'bin was out' });
+    const phase1 = await confirmPreview(h, 'crowntown_report_missed_pickup', { date: '2026-07-24', comment: 'bin was out' });
     const out = await h.callTool('crowntown_report_missed_pickup', { date: '2026-07-24', comment: 'something else', confirmToken: phase1.confirmToken });
     expect(out.isError).toBe(true);
     expect(parseToolResult(out)).toMatchObject({ error: 'DRAFT_CHANGED' });
@@ -640,7 +636,7 @@ describe('write confirmation', () => {
   // must not authorise the other.
   it('refuses a token reused with different arguments even when the payload is identical', async () => {
     const { harness: h, transport } = await setup(OK, register);
-    const phase1 = await call(h, 'crowntown_report_missed_pickup', { date: '2026-07-24', comment: 'bin was out' });
+    const phase1 = await confirmPreview(h, 'crowntown_report_missed_pickup', { date: '2026-07-24', comment: 'bin was out' });
     const out = await h.callTool('crowntown_report_missed_pickup', { date: 'Jul 24, 2026', comment: 'bin was out', confirmToken: phase1.confirmToken });
     expect(out.isError).toBe(true);
     expect(parseToolResult(out)).toMatchObject({ error: 'DRAFT_CHANGED' });
@@ -648,18 +644,14 @@ describe('write confirmation', () => {
   });
 
   it('writes when a prompt-capable client accepts the confirmation', async () => {
-    const { harness: h, transport } = await setup(OK, register, {
-      elicitation: async () => ({ action: 'accept', content: { confirmed: true } }),
-    });
+    const { harness: h, transport } = await setup(OK, register, ELICIT_ACCEPT);
     const out = await call(h, 'crowntown_report_missed_pickup', { date: '2026-07-24' });
     expect(out.submitted).toBe(true);
     expect(transport.writes).toHaveLength(1);
   });
 
   it('does not write when a prompt-capable client declines the confirmation', async () => {
-    const { harness: h, transport } = await setup(OK, register, {
-      elicitation: async () => ({ action: 'decline' }),
-    });
+    const { harness: h, transport } = await setup(OK, register, ELICIT_DECLINE);
     await h.callTool('crowntown_report_missed_pickup', { date: '2026-07-24' });
     expect(transport.writes).toHaveLength(0);
   });

@@ -1,13 +1,10 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { expectMintHintContract, mintHintReport, type ListedTool } from '@chrischall/mcp-utils/test';
 import { createTestHarness } from './helpers.js';
 import { CrownTownClient } from '../src/client.js';
 import { AuthManager } from '../src/auth.js';
 import type { PortalRequest, PortalResponse, PortalTransport } from '../src/transport.js';
-import { registerHealthcheckTools } from '../src/tools/healthcheck.js';
-import { registerAccountTools } from '../src/tools/account.js';
-import { registerServiceTools } from '../src/tools/service.js';
-import { registerBillingTools } from '../src/tools/billing.js';
-import { registerSupportTools } from '../src/tools/support.js';
+import { toolRegistrars } from '../src/tools/index.js';
 import { CALENDAR_HTML, LOGIN_PAGE_HTML } from './fixtures/pages.js';
 
 /**
@@ -44,21 +41,12 @@ async function setup(handler: (req: PortalRequest) => PortalResponse = () => res
   const auth = new AuthManager(transport, { username: 'u', password: 'p' });
   const client = new CrownTownClient({ transport, auth });
   harness = await createTestHarness((s) => {
-    registerHealthcheckTools(s, client);
-    registerAccountTools(s, client);
-    registerServiceTools(s, client);
-    registerBillingTools(s, client);
-    registerSupportTools(s, client);
+    for (const register of toolRegistrars(client)) register(s);
   });
   return harness;
 }
 
-type Listed = {
-  name: string;
-  annotations?: { readOnlyHint?: boolean };
-  inputSchema: { properties?: Record<string, any> };
-  _meta?: { mint?: Record<string, any> };
-};
+type Listed = ListedTool & { inputSchema: { properties?: Record<string, any> } };
 
 async function served(): Promise<Listed[]> {
   const h = await setup();
@@ -72,90 +60,37 @@ async function text(name: string, args: Record<string, unknown>, handler: (req: 
   return out.content[0]!.text;
 }
 
-const DOMAINS = ['school', 'home', 'work', 'family', 'health', 'money', 'travel', 'food'];
-const INTENTS = ['whats-new', 'whats-due', 'whats-on', 'lookup', 'turn-on-off', 'send', 'change', 'other'];
-const KEYS = ['domain', 'intent', 'canonical', 'subject', 'when', 'aliases'];
 const BRIEF_LINE = /^.+ — (\d{4}-\d{2}-\d{2}|no date) — .+$/;
 
 describe('_meta.mint hints', () => {
-  it('every tool except the healthcheck carries domain "home" and a valid intent, in the contract shape', async () => {
-    const tools = await served();
-    expect(tools).toHaveLength(11);
-    for (const t of tools) {
-      if (t.name.endsWith('_healthcheck')) continue;
-      const m = t._meta?.mint;
-      expect(m, t.name).toBeDefined();
-      expect(Object.keys(m!).every((k) => KEYS.includes(k)), t.name).toBe(true);
-      expect(DOMAINS).toContain(m!.domain);
-      expect(m!.domain, t.name).toBe('home');
-      expect(INTENTS, t.name).toContain(m!.intent);
-    }
-  });
-
-  it('aliases are everyday words: at most 8, lowercase, at most 40 chars', async () => {
-    for (const t of await served()) {
-      const aliases = t._meta?.mint?.aliases as string[] | undefined;
-      if (!aliases) continue;
-      expect(aliases.length, t.name).toBeLessThanOrEqual(8);
-      for (const a of aliases) {
-        expect(a, t.name).toBe(a.toLowerCase());
-        expect(a.length, t.name).toBeLessThanOrEqual(40);
-        expect(a.startsWith('crowntown_'), t.name).toBe(false);
-      }
-    }
-  });
-
-  it('a subject or when names arguments the tool really takes', async () => {
-    for (const t of await served()) {
-      const m = t._meta?.mint;
-      if (!m) continue;
-      const props = t.inputSchema.properties ?? {};
-      if (m.subject !== undefined) expect(props, t.name).toHaveProperty(m.subject);
-      if (m.when !== undefined) {
-        expect(props, t.name).toHaveProperty(m.when.start);
-        expect(props, t.name).toHaveProperty(m.when.end);
-      }
-    }
-  });
-
-  it('canonical only on read-only whats-new/due/on reads, at most one per intent, each taking view "brief"', async () => {
-    const canon = (await served()).filter((t) => t._meta?.mint?.canonical !== undefined);
-    const perIntent = new Map<string, string[]>();
-    for (const t of canon) {
-      const m = t._meta!.mint!;
-      expect(m.canonical, t.name).toBe(true);
-      expect(t.annotations?.readOnlyHint, t.name).toBe(true);
-      expect(['whats-new', 'whats-due', 'whats-on'], t.name).toContain(m.intent);
-      perIntent.set(m.intent, [...(perIntent.get(m.intent) ?? []), t.name]);
-      expect(t.inputSchema.properties?.view?.enum, t.name).toContain('brief');
-    }
-    for (const [intent, names] of perIntent) expect(names, intent).toHaveLength(1);
+  it('meets the context-groups contract: every tool but the healthcheck in "home", valid hints, one canonical per intent', async () => {
+    expectMintHintContract(await served(), { prefix: 'crowntown', domain: 'home' });
   });
 
   it('assigns the intent that fits each tool', async () => {
-    const intents = Object.fromEntries(
-      (await served()).filter((t) => t._meta?.mint).map((t) => [t.name, t._meta!.mint!.intent]),
-    );
-    expect(intents).toEqual({
-      crowntown_get_dashboard: 'lookup',
-      crowntown_get_account: 'lookup',
-      crowntown_update_account: 'change',
-      crowntown_list_service_history: 'lookup',
-      crowntown_list_upcoming_services: 'whats-on',
-      crowntown_get_pickup_schedule: 'lookup',
-      crowntown_skip_service: 'change',
-      crowntown_list_invoices: 'whats-due',
-      crowntown_report_missed_pickup: 'send',
-      crowntown_contact_support: 'send',
+    expect(mintHintReport(await served(), { prefix: 'crowntown' }).byIntent).toEqual({
+      lookup: [
+        'crowntown_get_dashboard',
+        'crowntown_get_account',
+        'crowntown_list_service_history',
+        'crowntown_get_pickup_schedule',
+      ],
+      change: ['crowntown_update_account', 'crowntown_skip_service'],
+      'whats-on': ['crowntown_list_upcoming_services'],
+      'whats-due': ['crowntown_list_invoices'],
+      send: ['crowntown_report_missed_pickup', 'crowntown_contact_support'],
     });
   });
 
-  it('the canonical reads are the upcoming pickups (whats-on) and the open invoices (whats-due), with no subject', async () => {
+  it('the canonical reads are the upcoming pickups (whats-on) and the open invoices (whats-due), each taking view "brief", with no subject', async () => {
     const tools = await served();
-    const canonical = tools.filter((t) => t._meta?.mint?.canonical).map((t) => t.name).sort();
-    expect(canonical).toEqual(['crowntown_list_invoices', 'crowntown_list_upcoming_services']);
+    const { canonical } = mintHintReport(tools, { prefix: 'crowntown' });
+    expect([...canonical].sort()).toEqual(['crowntown_list_invoices', 'crowntown_list_upcoming_services']);
+    for (const name of canonical) {
+      expect(tools.find((t) => t.name === name)!.inputSchema.properties?.view?.enum, name).toContain('brief');
+    }
     // One account, nothing listable to choose between: no subject anywhere.
-    for (const t of tools) expect(t._meta?.mint?.subject, t.name).toBeUndefined();
+    for (const t of tools) expect((t._meta?.mint as { subject?: string } | undefined)?.subject, t.name).toBeUndefined();
   });
 });
 
