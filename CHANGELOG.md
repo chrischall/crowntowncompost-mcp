@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.2.1](https://github.com/chrischall/crowntowncompost-mcp/compare/v1.2.0...v1.2.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* adopt mcp-utils 3.13 shared kit (brief view, mint hints, bridge port) ([#143](https://github.com/chrischall/crowntowncompost-mcp/issues/143)) ([84ab4be](https://github.com/chrischall/crowntowncompost-mcp/commit/84ab4bef63068223fb386a5ff3bbaa39ad195e88))
+* **deps:** bump @chrischall/mcp-utils ([#137](https://github.com/chrischall/crowntowncompost-mcp/issues/137)) ([3ce4042](https://github.com/chrischall/crowntowncompost-mcp/commit/3ce404258e607b0acb0b13b0b6919af88e95d77c))
+* **deps:** bump cross-spawn ([#140](https://github.com/chrischall/crowntowncompost-mcp/issues/140)) ([4163bdd](https://github.com/chrischall/crowntowncompost-mcp/commit/4163bdd75fb36dbf3afcf182f94fa8175b14268f))
+* **deps:** bump mcp-utils to 3.13.1 and address 3.13 kit review follow-ups ([#145](https://github.com/chrischall/crowntowncompost-mcp/issues/145)) ([83a9c66](https://github.com/chrischall/crowntowncompost-mcp/commit/83a9c66ce104f420b05fbdb966b79a1bc5231a8b))
+* **deps:** bump node-html-parser ([#134](https://github.com/chrischall/crowntowncompost-mcp/issues/134)) ([0bff78f](https://github.com/chrischall/crowntowncompost-mcp/commit/0bff78f1975675101f1b4d8a0710e8b2e6e7b2e4))
+* **deps:** bump the production-dependencies group with 3 updates ([#136](https://github.com/chrischall/crowntowncompost-mcp/issues/136)) ([80d763e](https://github.com/chrischall/crowntowncompost-mcp/commit/80d763eeca7805a98e05fa472bd18ee096217330))
+
 ## [1.2.0](https://github.com/chrischall/crowntowncompost-mcp/compare/v1.1.8...v1.2.0) (2026-11-04)
 
 
