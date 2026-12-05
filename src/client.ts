@@ -1,7 +1,7 @@
-import { loadDotenvSafely, McpToolError } from '@chrischall/mcp-utils';
+import { assertNotEdgeBlocked, loadDotenvSafely, McpToolError } from '@chrischall/mcp-utils';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AuthManager, looksUnauthenticated, PortalHttpError, throwIfEdgeBlocked } from './auth.js';
+import { AuthManager, looksUnauthenticated, PortalHttpError, SERVICE } from './auth.js';
 import { FetchTransport, PORTAL_ORIGIN, type PortalResponse, type PortalTransport } from './transport.js';
 
 // Load `.env` next to the compiled entry point. `loadDotenvSafely` never throws;
@@ -137,7 +137,7 @@ export class CrownTownClient {
     // A CDN/WAF refusal page never reached the portal: name it, rather than
     // reporting a dead session or a page that "may have moved"
     // (chrischall/mcp-host#1015).
-    throwIfEdgeBlocked(res, method, path);
+    assertNotEdgeBlocked(res, { service: SERVICE, method, path });
     if (looksUnauthenticated(res)) {
       throw new SessionNotReestablishedError('Crown Town Compost session could not be (re)established after re-login.', {
         hint: 'Your CROWNTOWN_USERNAME / CROWNTOWN_PASSWORD may be wrong, or the session keeps expiring. Verify the credentials.',

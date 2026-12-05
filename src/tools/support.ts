@@ -53,6 +53,14 @@ export function toPortalDate(input: string): string | null {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/**
+ * A portal date ("Aug. 7, 2026", "Friday, Jul 31, 2026") as a brief line's
+ * ISO date slot; `undefined` (rendered "no date") when it is not one.
+ */
+export function portalBriefDate(raw: string | undefined): string | undefined {
+  return (raw && toPortalDate(raw)) || undefined;
+}
+
 /** Field/form errors Django rendered into a re-displayed form, de-duplicated. */
 export function extractFormErrors(html: string): string[] {
   const root = parse(html);

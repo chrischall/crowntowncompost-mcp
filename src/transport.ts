@@ -3,7 +3,7 @@
 // needed because the portal accepts a real username/password form login and
 // is reachable server-side (no bot wall).
 
-import { fetchBounded } from '@chrischall/mcp-utils';
+import { fetchBounded, setCookiesOf } from '@chrischall/mcp-utils';
 
 export const PORTAL_ORIGIN = 'https://portal.crowntowncompost.com';
 
@@ -73,9 +73,7 @@ export class FetchTransport implements PortalTransport {
       },
       { timeoutMs: this.timeoutMs, maxBytes: this.maxBytes, read: 'text', service: 'Crown Town Compost' },
     );
-    const setCookie = typeof headers.getSetCookie === 'function'
-      ? headers.getSetCookie()
-      : (headers.get('set-cookie') ?? '').split(/,(?=[^ ;]+=)/).map((s) => s.trim()).filter(Boolean);
+    const setCookie = setCookiesOf(headers);
     const location = headers.get('location') ?? undefined;
     return {
       status,

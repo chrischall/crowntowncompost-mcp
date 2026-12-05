@@ -160,32 +160,40 @@ describe('_meta.mint hints', () => {
 });
 
 describe('crowntown_list_upcoming_services view "brief"', () => {
-  it('answers one line per day, "title — ISO date — status", as bare lines (no third-party text)', async () => {
-    const out = await text('crowntown_list_upcoming_services', { view: 'brief' }, () => res({ body: CALENDAR_HTML }));
-    const lines = out.split('\n');
-    expect(lines).toEqual([
+  // Wrapped in the untrusted-data envelope like every brief answer (the
+  // contract's one shape for the gateway), even though these words are the
+  // server's own.
+  const lines = async (body: string) => {
+    const parsed = JSON.parse(await text('crowntown_list_upcoming_services', { view: 'brief' }, () => res({ body })));
+    expect(parsed.untrusted_content).toBe(true);
+    return parsed.data as string[];
+  };
+
+  it('answers one line per day, "title — ISO date — status", inside the envelope', async () => {
+    const out = await lines(CALENDAR_HTML);
+    expect(out).toEqual([
       'Compost pickup — 2026-08-07 — scheduled',
       'Compost pickup — 2026-08-14 — scheduled',
       'Compost pickup — 2026-08-21 — skipped',
     ]);
-    for (const l of lines) {
+    for (const l of out) {
       expect(l).toMatch(BRIEF_LINE);
       expect(l.length).toBeLessThanOrEqual(120);
     }
   });
 
   it('says "-- none" when nothing is upcoming', async () => {
-    expect(await text('crowntown_list_upcoming_services', { view: 'brief' }, () => res({ body: '<html></html>' }))).toBe('-- none');
+    expect(await lines('<html></html>')).toEqual(['-- none']);
   });
 
   it('reads an undated day as "no date"', async () => {
     const html = '<button class="submit-skip" data-action="skip" data-clid="1" data-rid="2" data-route-date="">Skip</button>';
-    expect(await text('crowntown_list_upcoming_services', { view: 'brief' }, () => res({ body: html }))).toBe('Compost pickup — no date — scheduled');
+    expect(await lines(html)).toEqual(['Compost pickup — no date — scheduled']);
   });
 
   it('reads an unrecognised button action as "unknown" rather than guessing', async () => {
     const html = '<button class="submit-skip" data-action="hold" data-clid="1" data-rid="2" data-route-date="Aug. 7, 2026">?</button>';
-    expect(await text('crowntown_list_upcoming_services', { view: 'brief' }, () => res({ body: html }))).toBe('Compost pickup — 2026-08-07 — unknown');
+    expect(await lines(html)).toEqual(['Compost pickup — 2026-08-07 — unknown']);
   });
 
   it('keeps the full answer by default', async () => {

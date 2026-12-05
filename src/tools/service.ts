@@ -1,6 +1,8 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
 import {
+  briefLine,
+  briefResult,
   confirmationFromEnv,
   confirmTokenParam,
   minifiedResult,
@@ -9,8 +11,8 @@ import {
 } from '@chrischall/mcp-utils';
 import type { CrownTownClient } from '../client.js';
 import { parseDashboard, parsePortalTime, parseSkippableServices, summarizeObservedTimes } from '../parse.js';
-import { briefDate, briefLine, briefResponse, withNotes } from '../brief.js';
 import { COMPOST_ALIASES, homeMeta } from './hints.js';
+import { portalBriefDate } from './support.js';
 
 /** A row from POST /accounts/stops/api/. */
 interface StopRow {
@@ -120,9 +122,13 @@ export function registerServiceTools(server: McpServer, client: CrownTownClient)
       const services = parseSkippableServices(await client.fetchHtml('/accounts/service-calendar/'));
       if (view === 'brief') {
         // Every word on these lines is this server's own (the date is reformatted,
-        // the status derived from the button's action), so no untrusted envelope.
+        // the status derived from the button's action); the envelope is the
+        // contract's one shape for every brief answer.
         const status = (action: string) => (action === 'skip' ? 'scheduled' : action === 'unskip' ? 'skipped' : 'unknown');
-        return briefResponse(withNotes(services.map((s) => briefLine('Compost pickup', briefDate(s.route_date), status(s.action)))));
+        return briefResult(
+          services.map((s) => briefLine({ title: 'Compost pickup', date: portalBriefDate(s.route_date), status: status(s.action) })),
+          { whoWrote: 'These lines are written by this server from the Crown Town Compost service calendar.' },
+        );
       }
       return minifiedResult({
         count: services.length,

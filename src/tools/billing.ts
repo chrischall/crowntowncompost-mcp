@@ -1,9 +1,9 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import { minifiedResult, toolAnnotations } from '@chrischall/mcp-utils';
+import { briefLine, briefResult, minifiedResult, toolAnnotations } from '@chrischall/mcp-utils';
 import type { CrownTownClient } from '../client.js';
-import { briefDate, briefLine, untrustedBriefResponse, withNotes } from '../brief.js';
 import { homeMeta } from './hints.js';
+import { portalBriefDate } from './support.js';
 
 /** A row from POST /accounts/billing-history/api/. */
 interface InvoiceRow {
@@ -48,11 +48,13 @@ export function registerBillingTools(server: McpServer, client: CrownTownClient)
       const brief = view === 'brief';
       const listing = await listInvoices(client, page, per_page, payable_only ?? brief);
       if (brief) {
-        const lines = listing.invoices.map((i) => briefLine(`Invoice ${i.number} ${i.amount}`, briefDate(i.date), i.status || 'unknown'));
-        return untrustedBriefResponse(
-          withNotes(lines, listing.total),
-          'Invoice numbers, amounts and statuses come from the Crown Town Compost billing portal.',
+        const lines = listing.invoices.map((i) =>
+          briefLine({ title: `Invoice ${i.number} ${i.amount}`, date: portalBriefDate(i.date), status: i.status || 'unknown' }),
         );
+        return briefResult(lines, {
+          total: listing.total,
+          whoWrote: 'Invoice numbers, amounts and statuses come from the Crown Town Compost billing portal.',
+        });
       }
       return minifiedResult({
         ...listing,
