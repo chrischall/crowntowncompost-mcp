@@ -25,8 +25,10 @@ export function registerBillingTools(server: McpServer, client: CrownTownClient)
     {
       title: 'List billing history (invoices)',
       description:
-        'List your Crown Town Compost invoices — number, date, amount, status, whether payable, and links (Stripe PDF / receipt / hosted invoice page). Paginated. view "brief" answers one line per invoice instead ("Invoice <number> <amount> — <ISO date> — <status>", inside the untrusted-data envelope) and lists only the payable invoices unless payable_only is false. Read-only.',
+        'List your Crown Town Compost invoices — number, date, amount, status, whether payable, and links (Stripe PDF / receipt / hosted invoice page). Paginated. view "brief" answers one line per invoice instead ("Invoice <number> <amount> — <ISO date> — <status>", inside the untrusted-data envelope) and lists only the payable invoices unless payable_only is false. Takes no date range: the portal gives each invoice its issue date but no due date, so the brief view lists everything still owed. Read-only.',
       annotations: toolAnnotations({ title: 'List invoices', readOnly: true, idempotent: true, openWorld: true }),
+      // No `when`: the portal gives only an issue date, no due date, so a date
+      // range would hide an older invoice that is still owed.
       _meta: homeMeta('whats-due', { canonical: true, aliases: ['compost bill', 'compost invoice', 'compost payment'] }),
       inputSchema: z.object({
         page: z.number().int().positive().default(1).describe('1-based page number.'),

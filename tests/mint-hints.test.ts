@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { expectMintHintContract, mintHintReport, type ListedTool } from '@chrischall/mcp-utils/test';
+import { expectCanonicalReadContract, expectMintHintContract, mintHintReport, type ListedTool } from '@chrischall/mcp-utils/test';
 import { createTestHarness } from './helpers.js';
 import { CrownTownClient } from '../src/client.js';
 import { AuthManager } from '../src/auth.js';
@@ -93,6 +93,19 @@ describe('_meta.mint hints', () => {
     for (const t of tools) expect((t._meta?.mint as { subject?: string } | undefined)?.subject, t.name).toBeUndefined();
   });
 
+  it('records each canonical read as ranged or standing', async () => {
+    const tools = await served();
+    expectCanonicalReadContract(tools, {
+      // Every collection day has a date, the one its line prints.
+      crowntown_list_upcoming_services: 'ranged',
+      // The portal gives an invoice only its issue date, never a due date, so a
+      // range over it would hide an older invoice that is still owed.
+      crowntown_list_invoices: 'standing',
+    });
+    const upcoming = tools.find((t) => t.name === 'crowntown_list_upcoming_services')!;
+    expect((upcoming._meta!.mint as { when?: unknown }).when).toEqual({ start: 'start', end: 'end' });
+  });
+
   it('both canonical reads document that the brief lines come inside the untrusted-data envelope', async () => {
     // A caller reading the description must not expect bare text lines.
     const tools = await served();
@@ -145,6 +158,67 @@ describe('crowntown_list_upcoming_services view "brief"', () => {
   it('keeps the full answer by default', async () => {
     const out = JSON.parse(await text('crowntown_list_upcoming_services', {}, () => res({ body: CALENDAR_HTML })));
     expect(out.count).toBe(3);
+  });
+});
+
+describe('crowntown_list_upcoming_services date range', () => {
+  const NOTE = '-- only days with a skip button are listed; days the portal marks "Not Skippable" are not';
+  const UNDATED_HTML =
+    CALENDAR_HTML + '<button class="submit-skip" data-action="skip" data-clid="1" data-rid="2" data-route-date="">Skip</button>';
+  const brief = async (args: Record<string, unknown>, body = CALENDAR_HTML) =>
+    JSON.parse(await text('crowntown_list_upcoming_services', { view: 'brief', ...args }, () => res({ body }))).data as string[];
+  const day = (iso: string, status = 'scheduled') => `Compost pickup — ${iso} — ${status}`;
+
+  it('keeps the days in the range, both ends inclusive', async () => {
+    expect(await brief({ start: '2026-08-07', end: '2026-08-14' })).toEqual([NOTE, day('2026-08-07'), day('2026-08-14')]);
+  });
+
+  it('leaves out the days just outside either end', async () => {
+    expect(await brief({ start: '2026-08-08', end: '2026-08-20' })).toEqual([NOTE, day('2026-08-14')]);
+  });
+
+  it('leaves an omitted end open', async () => {
+    expect(await brief({ start: '2026-08-14' })).toEqual([NOTE, day('2026-08-14'), day('2026-08-21', 'skipped')]);
+    await harness!.close();
+    expect(await brief({ end: '2026-08-07' })).toEqual([NOTE, day('2026-08-07')]);
+  });
+
+  it('says "-- none" for an empty range, with the note on what the list cannot see', async () => {
+    expect(await brief({ start: '2026-08-08', end: '2026-08-09' })).toEqual([NOTE, '-- none']);
+  });
+
+  it('counts undated days in one note rather than dropping them silently', async () => {
+    expect(await brief({ start: '2026-08-21', end: '2026-08-21' }, UNDATED_HTML)).toEqual([
+      NOTE,
+      '-- 1 upcoming day without a readable date not shown',
+      day('2026-08-21', 'skipped'),
+    ]);
+  });
+
+  it('filters the full view by the same days and reports the undated count', async () => {
+    const out = JSON.parse(
+      await text('crowntown_list_upcoming_services', { start: '2026-08-14', end: '2026-08-14' }, () => res({ body: UNDATED_HTML })),
+    );
+    expect(out.count).toBe(1);
+    expect(out.services.map((s: { rid: string }) => s.rid)).toEqual(['2827']);
+    expect(out.undated_not_shown).toBe(1);
+    expect(out.range_note).toBe(NOTE.slice(3));
+  });
+
+  it('adds nothing to either view when no date is given', async () => {
+    const full = JSON.parse(await text('crowntown_list_upcoming_services', {}, () => res({ body: UNDATED_HTML })));
+    expect(Object.keys(full)).toEqual(['count', 'note', 'services']);
+    expect(full.count).toBe(4);
+    await harness!.close();
+    expect(await brief({}, UNDATED_HTML)).toEqual([
+      day('2026-08-07'), day('2026-08-14'), day('2026-08-21', 'skipped'), 'Compost pickup — no date — scheduled',
+    ]);
+  });
+
+  it('refuses a date that is not YYYY-MM-DD', async () => {
+    const h = await setup(() => res({ body: CALENDAR_HTML }));
+    const out = (await h.callTool('crowntown_list_upcoming_services', { start: 'Aug 7, 2026' })) as { isError?: boolean };
+    expect(out.isError).toBe(true);
   });
 });
 
