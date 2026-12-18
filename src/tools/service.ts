@@ -3,8 +3,10 @@ import { z } from 'zod';
 import {
   briefLine,
   briefResult,
+  briefWindowParams,
   confirmationFromEnv,
   confirmTokenParam,
+  inBriefWindow,
   minifiedResult,
   requireConfirmationWithFallback,
   toolAnnotations,
@@ -40,6 +42,12 @@ const SET_OUT_POLICY = {
   source:
     'crowntowncompost.com FAQ: "Just make sure your bin is set out at the curb by 6am on your pick-up day. We often start our routes early to beat the heat" and "Most customers set them out the night before just to be safe!"',
 } as const;
+
+// The calendar page gives a date only on its skip buttons, so a day marked
+// "Not Skippable" never reaches this list. A whole-list caller reads that in the
+// description; one asking about particular days must be told, or an empty
+// answer would read as "no pickup".
+const RANGE_NOTE = 'only days with a skip button are listed; days the portal marks "Not Skippable" are not';
 
 const norm = (s: string): string => s.replace(/\s+/g, ' ').trim().toLowerCase();
 
@@ -108,18 +116,24 @@ export function registerServiceTools(server: McpServer, client: CrownTownClient)
     {
       title: 'List upcoming (skippable) services',
       description:
-        'List upcoming scheduled collection days from the service calendar, each with the identifiers needed to skip it (rid, clid), the service date, and whether it is currently scheduled or already skipped. view "brief" answers one line per day instead ("Compost pickup — <ISO date> — scheduled|skipped", inside the untrusted-data envelope). Read-only — use crowntown_skip_service to actually skip/unskip.',
+        'List upcoming scheduled collection days from the service calendar, each with the identifiers needed to skip it (rid, clid), the service date, and whether it is currently scheduled or already skipped. start / end (inclusive YYYY-MM-DD, either may be omitted) keep only the days in that range. Days the portal marks "Not Skippable" are not listed; crowntown_get_pickup_schedule gives the next service date. view "brief" answers one line per day instead ("Compost pickup — <ISO date> — scheduled|skipped", inside the untrusted-data envelope). Read-only — use crowntown_skip_service to actually skip/unskip.',
       annotations: toolAnnotations({ title: 'List upcoming services', readOnly: true, idempotent: true, openWorld: true }),
-      _meta: homeMeta('whats-on', { canonical: true, aliases: COMPOST_ALIASES }),
+      _meta: homeMeta('whats-on', { canonical: true, when: { start: 'start', end: 'end' }, aliases: COMPOST_ALIASES }),
       inputSchema: z.object({
+        ...briefWindowParams(),
         view: z
           .enum(['full', 'brief'])
           .optional()
           .describe('"full" (default) returns each day with its skip ids; "brief" returns one line per day: Compost pickup — <ISO date or "no date"> — <scheduled|skipped>, inside the untrusted-data envelope.'),
       }),
     },
-    async ({ view }) => {
-      const services = parseSkippableServices(await client.fetchHtml('/accounts/service-calendar/'));
+    async ({ start, end, view }) => {
+      const all = parseSkippableServices(await client.fetchHtml('/accounts/service-calendar/'));
+      // The portal serves one calendar page and no known date filter, so the range
+      // is applied here, on the same date the brief line prints.
+      const services = all.filter((s) => inBriefWindow(portalBriefDate(s.route_date), start, end));
+      const ranged = start !== undefined || end !== undefined;
+      const undated = ranged ? all.filter((s) => portalBriefDate(s.route_date) === undefined).length : 0;
       if (view === 'brief') {
         // Every word on these lines is this server's own (the date is reformatted,
         // the status derived from the button's action); the envelope is the
@@ -127,12 +141,20 @@ export function registerServiceTools(server: McpServer, client: CrownTownClient)
         const status = (action: string) => (action === 'skip' ? 'scheduled' : action === 'unskip' ? 'skipped' : 'unknown');
         return briefResult(
           services.map((s) => briefLine({ title: 'Compost pickup', date: portalBriefDate(s.route_date), status: status(s.action) })),
-          { whoWrote: 'These lines are written by this server from the Crown Town Compost service calendar.' },
+          {
+            whoWrote: 'These lines are written by this server from the Crown Town Compost service calendar.',
+            header: [
+              ...(ranged ? [RANGE_NOTE] : []),
+              ...(undated > 0 ? [`${undated} upcoming ${undated === 1 ? 'day' : 'days'} without a readable date not shown`] : []),
+            ],
+          },
         );
       }
       return minifiedResult({
         count: services.length,
         note: 'action="skip" means the day is currently scheduled (calling skip will skip it); action="unskip" means it is already skipped.',
+        ...(ranged ? { range_note: RANGE_NOTE } : {}),
+        ...(undated > 0 ? { undated_not_shown: undated } : {}),
         services,
       });
     },
