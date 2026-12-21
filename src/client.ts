@@ -1,4 +1,4 @@
-import { assertNotEdgeBlocked, loadDotenvSafely, McpToolError } from '@chrischall/mcp-utils';
+import { assertNotEdgeBlocked, loadDotenvSafely, McpToolError, parseRetryAfterMs, RateLimitError } from '@chrischall/mcp-utils';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AuthManager, looksUnauthenticated, PortalHttpError, SERVICE } from './auth.js';
@@ -53,9 +53,22 @@ export interface DatatableQuery {
 /** An authenticated page whose GET sets Django's csrftoken cookie. */
 const CSRF_MINT_PATH = '/accounts/';
 
+/** How many times a rate-limited (429) read is sent again. Writes never are. */
+export const MAX_RATE_LIMIT_RETRIES = 2;
+/** The wait before a retry when a 429 names none. */
+export const DEFAULT_RATE_LIMIT_WAIT_MS = 2_000;
+/**
+ * The longest single wait a 429 may ask for and still be retried. Two of these
+ * keep a rate-limited call inside about 25 s; a longer Retry-After is reported
+ * at once rather than slept through.
+ */
+export const MAX_RATE_LIMIT_WAIT_MS = 10_000;
+
 export interface ClientOptions {
   transport?: PortalTransport;
   auth?: AuthManager;
+  /** Injectable wait used between rate-limit retries (tests). */
+  sleep?: (ms: number) => Promise<void>;
 }
 
 // Thin, tool-facing API over the transport + AuthManager. HTML reads go through
@@ -66,10 +79,12 @@ export interface ClientOptions {
 export class CrownTownClient {
   private readonly transport: PortalTransport;
   private readonly auth: AuthManager;
+  private readonly sleep: (ms: number) => Promise<void>;
 
   constructor(opts: ClientOptions = {}) {
     this.transport = opts.transport ?? new FetchTransport();
     this.auth = opts.auth ?? new AuthManager(this.transport);
+    this.sleep = opts.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   }
 
   /** Which credential route is configured (`session_cookie` / `password`), or null. Never the value. */
@@ -112,7 +127,7 @@ export class CrownTownClient {
 
   /** POST a Django form body to `path` and return the raw response (for write tools). */
   async write(path: string, body: string): Promise<PortalResponse> {
-    return this.requestWithSession('POST', path, body);
+    return this.requestWithSession('POST', path, body, 'follow', true);
   }
 
   /**
@@ -123,7 +138,7 @@ export class CrownTownClient {
    * A 302 back to the login page still counts as an expired session.
    */
   async submitForm(path: string, body: string): Promise<PortalResponse> {
-    return this.requestWithSession('POST', path, body, 'manual');
+    return this.requestWithSession('POST', path, body, 'manual', true);
   }
 
   private async requestWithSession(
@@ -131,9 +146,11 @@ export class CrownTownClient {
     path: string,
     body?: string,
     redirect: 'follow' | 'manual' = 'follow',
+    /** A write (write(), submitForm()): its 429 is never re-sent. The datatable POST is a read. */
+    isWrite = false,
   ): Promise<PortalResponse> {
     if (method === 'POST') await this.ensureCsrfToken();
-    const res = await this.auth.withSession(() => this.send(method, path, body, redirect));
+    const res = await this.auth.withSession(() => this.send(method, path, body, redirect, isWrite));
     // A CDN/WAF refusal page never reached the portal: name it, rather than
     // reporting a dead session or a page that "may have moved"
     // (chrischall/mcp-host#1015).
@@ -171,7 +188,33 @@ export class CrownTownClient {
     });
   }
 
-  private send(method: 'GET' | 'POST', path: string, body: string | undefined, redirect: 'follow' | 'manual'): Promise<PortalResponse> {
+  /**
+   * Send one app request. A READ the portal answers 429 is sent again — at most
+   * MAX_RATE_LIMIT_RETRIES times, after the wait it asked for. A write is never
+   * re-sent: its 429 throws RateLimitError at once. Only 429: every other
+   * status is an answer. The login never comes through here, so a password is
+   * never re-posted because of a 429.
+   */
+  private async send(
+    method: 'GET' | 'POST',
+    path: string,
+    body: string | undefined,
+    redirect: 'follow' | 'manual',
+    isWrite: boolean,
+  ): Promise<PortalResponse> {
+    for (let attempt = 0; ; attempt += 1) {
+      const res = await this.sendOnce(method, path, body, redirect);
+      if (res.status !== 429) return res;
+      const seconds = res.retryAfter === undefined ? NaN : Number(res.retryAfter.trim());
+      const asked = Number.isFinite(seconds) && seconds >= 0 ? seconds : undefined;
+      if (isWrite || attempt >= MAX_RATE_LIMIT_RETRIES || (asked !== undefined && asked * 1000 > MAX_RATE_LIMIT_WAIT_MS)) {
+        throw new RateLimitError(SERVICE, asked);
+      }
+      await this.sleep(parseRetryAfterMs(res.retryAfter, { defaultMs: DEFAULT_RATE_LIMIT_WAIT_MS, capMs: MAX_RATE_LIMIT_WAIT_MS }));
+    }
+  }
+
+  private sendOnce(method: 'GET' | 'POST', path: string, body: string | undefined, redirect: 'follow' | 'manual'): Promise<PortalResponse> {
     const headers: Record<string, string> = { Cookie: this.auth.cookieHeader() };
     if (method === 'POST') {
       headers['Content-Type'] = 'application/x-www-form-urlencoded';

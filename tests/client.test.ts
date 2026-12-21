@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { RateLimitError } from '@chrischall/mcp-utils';
 import { CrownTownClient } from '../src/client.js';
 import * as clientModule from '../src/client.js';
 import { AuthManager } from '../src/auth.js';
@@ -215,5 +216,106 @@ describe('per-user client seam', () => {
   // an explicit no-env-fallback mode.
   it('is not exported', () => {
     expect('createDirectClient' in clientModule).toBe(false);
+  });
+});
+
+describe('CrownTownClient — rate-limit back-off', () => {
+  const tooMany = (retryAfter?: string): PortalResponse =>
+    res({ status: 429, body: 'slow down', ...(retryAfter === undefined ? {} : { retryAfter }) });
+
+  function backoffClient(handler: (req: PortalRequest, n: number) => PortalResponse) {
+    const { transport } = clientWith(handler);
+    const sleeps: number[] = [];
+    const auth = new AuthManager(transport, { username: 'u', password: 'p' });
+    const client = new CrownTownClient({ transport, auth, sleep: async (ms) => void sleeps.push(ms) });
+    return { client, transport, sleeps };
+  }
+
+  it('waits out Retry-After on a 429 and then succeeds', async () => {
+    const { client, transport, sleeps } = backoffClient((_req, n) => (n === 1 ? tooMany('3') : res({ body: '<p>ok</p>' })));
+    await expect(client.fetchHtml('/accounts/')).resolves.toBe('<p>ok</p>');
+    expect(transport.appRequests).toHaveLength(2);
+    expect(sleeps).toEqual([3000]);
+  });
+
+  it('uses a short default wait when the 429 names none', async () => {
+    const { client, sleeps } = backoffClient((_req, n) => (n === 1 ? tooMany() : res({ body: 'ok' })));
+    await client.fetchHtml('/accounts/');
+    expect(sleeps).toEqual([2000]);
+  });
+
+  it('gives up after two retries with a rate-limit error', async () => {
+    const { client, transport, sleeps } = backoffClient(() => tooMany('1'));
+    const err = await client.fetchHtml('/accounts/').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect((err as RateLimitError).retryAfterSeconds).toBe(1);
+    expect(transport.appRequests).toHaveLength(3);
+    expect(sleeps).toEqual([1000, 1000]);
+  });
+
+  it('does not wait at all when Retry-After is longer than a call can afford', async () => {
+    const { client, transport, sleeps } = backoffClient(() => tooMany('120'));
+    const err = await client.fetchHtml('/accounts/').catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect((err as RateLimitError).retryAfterSeconds).toBe(120);
+    expect(transport.appRequests).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('never retries a 403', async () => {
+    const { client, transport, sleeps } = backoffClient(() => res({ status: 403, body: 'forbidden' }));
+    await expect(client.fetchHtml('/accounts/')).rejects.toThrow(/HTTP 403/);
+    expect(transport.appRequests).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it.each([
+    ['write', (c: CrownTownClient) => c.write('/accounts/update/', 'a=1')],
+    ['submitForm', (c: CrownTownClient) => c.submitForm('/accounts/skip/', 'a=1')],
+  ] as const)('never re-sends a %s refused with a 429', async (_name, run) => {
+    const { client, transport, sleeps } = backoffClient(() => tooMany('1'));
+    const err = await run(client).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RateLimitError);
+    expect(transport.appRequests.filter((r) => r.method === 'POST')).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('retries the datatable query, which is a read', async () => {
+    const { client, transport, sleeps } = backoffClient((_req, n) => (n === 1 ? tooMany('2') : json(DATATABLE_BODY)));
+    await expect(client.datatable('/accounts/stops/api/')).resolves.toEqual(DATATABLE_BODY);
+    expect(transport.appRequests).toHaveLength(2);
+    expect(sleeps).toEqual([2000]);
+  });
+
+  it('never re-sends the password when the login is rate limited', async () => {
+    const transport = new MockTransport((req) => {
+      if (req.path.includes('/accounts/login/')) {
+        return req.method === 'GET'
+          ? res({ body: LOGIN_PAGE_HTML, setCookie: ['csrftoken=CSRFCOOKIE; Path=/'] })
+          : tooMany('1');
+      }
+      return res({ body: 'ok' });
+    });
+    const sleeps: number[] = [];
+    const auth = new AuthManager(transport, { username: 'u', password: 'p' });
+    const client = new CrownTownClient({ transport, auth, sleep: async (ms) => void sleeps.push(ms) });
+    await expect(client.fetchHtml('/accounts/')).rejects.toThrow();
+    expect(transport.requests.filter((r) => r.method === 'POST' && r.path.includes('/accounts/login/'))).toHaveLength(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it('really waits between a 429 and its retry when no sleep is injected', async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, transport } = clientWith((_req, n) => (n === 1 ? tooMany('2') : res({ body: 'ok' })));
+      const run = client.fetchHtml('/accounts/');
+      await vi.advanceTimersByTimeAsync(1999);
+      expect(transport.appRequests).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(run).resolves.toBe('ok');
+      expect(transport.appRequests).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

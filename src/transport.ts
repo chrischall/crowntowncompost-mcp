@@ -3,7 +3,7 @@
 // needed because the portal accepts a real username/password form login and
 // is reachable server-side (no bot wall).
 
-import { fetchBounded, setCookiesOf } from '@chrischall/mcp-utils';
+import { createThrottle, fetchBounded, setCookiesOf, type Throttle } from '@chrischall/mcp-utils';
 
 export const PORTAL_ORIGIN = 'https://portal.crowntowncompost.com';
 
@@ -29,6 +29,8 @@ export interface PortalResponse {
   location?: string;
   /** Lowercased content-type of the response. */
   contentType: string;
+  /** Retry-After header, verbatim (present on a 429 that names a wait). */
+  retryAfter?: string;
 }
 
 export interface PortalTransport {
@@ -36,6 +38,9 @@ export interface PortalTransport {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+
+/** Minimum spacing between the starts of two requests to the portal. */
+export const MIN_REQUEST_INTERVAL_MS = 250;
 
 /**
  * Largest portal response body read, in bytes. The portal's pages are tens of
@@ -55,13 +60,27 @@ export const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 // readable; reads use redirect:'follow' and detect login-redirects by the
 // final URL/body. fetchBounded calls the global `fetch` itself (never a
 // detached method reference), which is what workerd requires.
+//
+// Every request — the login handshake included — goes through one throttle, so
+// concurrent tool calls start at least MIN_REQUEST_INTERVAL_MS apart instead of
+// bursting at the portal.
 export class FetchTransport implements PortalTransport {
+  private readonly throttle: Throttle;
+
   constructor(
     private readonly timeoutMs: number = DEFAULT_TIMEOUT_MS,
     private readonly maxBytes: number = MAX_RESPONSE_BYTES,
-  ) {}
+    minIntervalMs: number = MIN_REQUEST_INTERVAL_MS,
+  ) {
+    // Pure: createThrottle schedules nothing until the first request.
+    this.throttle = createThrottle({ minIntervalMs });
+  }
 
-  async request(req: PortalRequest): Promise<PortalResponse> {
+  request(req: PortalRequest): Promise<PortalResponse> {
+    return this.throttle(() => this.send(req));
+  }
+
+  private async send(req: PortalRequest): Promise<PortalResponse> {
     const url = req.path.startsWith('http') ? req.path : `${PORTAL_ORIGIN}${req.path}`;
     const { res, status, headers, body } = await fetchBounded(
       url,
@@ -75,6 +94,7 @@ export class FetchTransport implements PortalTransport {
     );
     const setCookie = setCookiesOf(headers);
     const location = headers.get('location') ?? undefined;
+    const retryAfter = headers.get('retry-after') ?? undefined;
     return {
       status,
       body,
@@ -82,6 +102,7 @@ export class FetchTransport implements PortalTransport {
       setCookie,
       location,
       contentType: (headers.get('content-type') ?? '').toLowerCase(),
+      ...(retryAfter === undefined ? {} : { retryAfter }),
     };
   }
 }
