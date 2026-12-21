@@ -64,3 +64,39 @@ describe('FetchTransport', () => {
     expect(res.body.length).toBe(MAX_RESPONSE_BYTES);
   });
 });
+
+describe('FetchTransport — pacing and Retry-After', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('starts requests at least 250 ms apart by default', async () => {
+    vi.useFakeTimers();
+    const starts: number[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        starts.push(Date.now());
+        return new Response('ok', { status: 200 });
+      }),
+    );
+    const transport = new FetchTransport();
+    const all = Promise.all([
+      transport.request({ method: 'GET', path: '/a/' }),
+      transport.request({ method: 'GET', path: '/b/' }),
+      transport.request({ method: 'POST', path: '/c/', body: 'x=1' }),
+    ]);
+    await vi.runAllTimersAsync();
+    await all;
+    expect(starts).toHaveLength(3);
+    expect(starts[1]! - starts[0]!).toBeGreaterThanOrEqual(250);
+    expect(starts[2]! - starts[1]!).toBeGreaterThanOrEqual(250);
+  });
+
+  it('reports the Retry-After header of a 429', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('slow down', { status: 429, headers: { 'retry-after': '7' } })));
+    const res = await new FetchTransport().request({ method: 'GET', path: '/dashboard/' });
+    expect(res.status).toBe(429);
+    expect(res.retryAfter).toBe('7');
+  });
+});
