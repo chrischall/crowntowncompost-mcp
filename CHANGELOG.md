@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/chrischall/crowntowncompost-mcp/compare/v1.3.0...v1.3.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **client:** pace requests and back off when the service is rate limiting ([#151](https://github.com/chrischall/crowntowncompost-mcp/issues/151)) ([95e9d6e](https://github.com/chrischall/crowntowncompost-mcp/commit/95e9d6e427c32a890e720dc4a23b4647e94762fa))
+
 ## [1.3.0](https://github.com/chrischall/crowntowncompost-mcp/compare/v1.2.0...v1.3.0) (2026-12-18)
 
 
