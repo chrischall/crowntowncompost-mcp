@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.3.2](https://github.com/chrischall/crowntowncompost-mcp/compare/v1.3.1...v1.3.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** bump @chrischall/mcp-utils to 3.17.1 ([#154](https://github.com/chrischall/crowntowncompost-mcp/issues/154)) ([40d9d7d](https://github.com/chrischall/crowntowncompost-mcp/commit/40d9d7d949133b48f78f5c2abe5627e8f984d40b))
+* **deps:** bump the MCP SDK to 2.6.0 ([#156](https://github.com/chrischall/crowntowncompost-mcp/issues/156)) ([1efadb0](https://github.com/chrischall/crowntowncompost-mcp/commit/1efadb09c0ccc49e3d26510b3b44259b39f1cf21))
+
 ## [1.3.1](https://github.com/chrischall/crowntowncompost-mcp/compare/v1.3.0...v1.3.1) (2026-12-21)
 
 
