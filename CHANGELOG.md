@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.3](https://github.com/chrischall/crowntowncompost-mcp/compare/v1.3.2...v1.3.3) (2027-01-01)
+
+
+### Bug Fixes
+
+* **deps:** bump node-html-parser from 9.0.22 to 9.0.25 in the production-dependencies group ([#158](https://github.com/chrischall/crowntowncompost-mcp/issues/158)) ([24b7dce](https://github.com/chrischall/crowntowncompost-mcp/commit/24b7dce47b7e151d404032b604ac4a8075cbdf5b))
+
 ## [1.3.2](https://github.com/chrischall/crowntowncompost-mcp/compare/v1.3.1...v1.3.2) (2026-12-23)
 
 
